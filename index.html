@@ -215,19 +215,30 @@ const SAMPLE=(()=>{let s=20261205;const r=()=>(s=s*16807%2147483647)/2147483647;
   return out;})();
 
 /* ---------- state + storage ---------- */
-const S={entries:[],budget:30000,loading:!!(window.claude&&window.claude.use),mode:'local',col:null,setRef:null,ro:false,type:'out',cat:'餐飲',edit:null,ym:ymOf(today()),lastDel:null};
+const S={entries:[],budget:30000,loading:!!(window.claude&&window.claude.use)||/^https?:$/.test(location.protocol),mode:'local',api:false,col:null,setRef:null,ro:false,type:'out',cat:'餐飲',edit:null,ym:ymOf(today()),lastDel:null};
 const data=()=>S.loading?[]:(S.entries.length?S.entries:SAMPLE);
 const isSample=()=>!S.loading&&!S.entries.length;
 function loadLocal(){try{const j=JSON.parse(localStorage.getItem('ledger.v1')||'null');if(j){S.entries=Array.isArray(j.entries)?j.entries:[];if(j.budget>0)S.budget=j.budget}}catch(e){}}
 function saveLocal(){if(S.mode!=='local')return;try{localStorage.setItem('ledger.v1',JSON.stringify({entries:S.entries,budget:S.budget}))}catch(e){}}
 const clean=o=>({type:o.type==='in'?'in':'out',cat:String(o.cat||'其他').slice(0,12),note:String(o.note||'').slice(0,60),amt:Math.max(0,+o.amt||0),date:/^\d{4}-\d\d-\d\d$/.test(o.date)?o.date:today(),ts:+o.ts||Date.now()});
 function fail(e){if(e&&e.code==='invalid_argument'){S.ro=true;toast('你目前只有檢視權限，無法寫入')}else if(e&&e.code==='quota_exceeded')toast('儲存空間已滿，請刪除一些舊紀錄');else toast('儲存失敗，請稍後再試')}
-async function put(e){const i=S.entries.findIndex(x=>x.id===e.id);if(i>=0)S.entries[i]=e;else S.entries.push(e);saveLocal();render();
-  if(S.col){const{id,...body}=e;try{await S.col.doc(id).set(body)}catch(err){fail(err)}}}
-async function del(id){S.entries=S.entries.filter(x=>x.id!==id);saveLocal();render();if(S.col){try{await S.col.doc(id).delete()}catch(err){fail(err)}}}
-async function saveBudget(v){S.budget=v;saveLocal();render();if(S.setRef){try{await S.setRef.set({budget:v})}catch(err){fail(err)}}}
+async function api(method,url,body){const r=await fetch(url,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});if(!r.ok)throw new Error(r.status);return r.json()}
+async function put(e){const i=S.entries.findIndex(x=>x.id===e.id);if(i>=0)S.entries[i]=e;else S.entries.push(e);saveLocal();render();const{id,...body}=e;
+  if(S.api){try{await api('PUT','/api/entries/'+encodeURIComponent(id),body)}catch(err){toast('寫入 SQLite 失敗，請確認伺服器還在執行')}}
+  if(S.col){try{await S.col.doc(id).set(body)}catch(err){fail(err)}}}
+async function del(id){S.entries=S.entries.filter(x=>x.id!==id);saveLocal();render();
+  if(S.api){try{await api('DELETE','/api/entries/'+encodeURIComponent(id))}catch(err){toast('刪除失敗，請確認伺服器還在執行')}}
+  if(S.col){try{await S.col.doc(id).delete()}catch(err){fail(err)}}}
+async function saveBudget(v){S.budget=v;saveLocal();render();
+  if(S.api){try{await api('PUT','/api/settings',{budget:v})}catch(err){toast('預算儲存失敗')}}
+  if(S.setRef){try{await S.setRef.set({budget:v})}catch(err){fail(err)}}}
+async function connectServer(){try{const h=await api('GET','/api/health');if(!h||h.store!=='sqlite')throw 0;
+    const[es,st]=await Promise.all([api('GET','/api/entries'),api('GET','/api/settings')]);
+    S.mode='server';S.api=true;S.entries=es.map(e=>({...clean(e),id:String(e.id)}));if(st.budget>0)S.budget=st.budget;$('sync').textContent='已儲存到 SQLite 資料庫';
+  }catch(e){loadLocal();$('sync').textContent='找不到 SQLite 伺服器：資料只存在這個瀏覽器'}
+  S.loading=false;render()}
 async function connect(){
-  if(!S.loading){loadLocal();$('sync').textContent='資料存在這個瀏覽器';render();return}
+  if(!(window.claude&&window.claude.use)){if(S.loading)return connectServer();loadLocal();$('sync').textContent='資料存在這個瀏覽器';render();return}
   const timer=setTimeout(()=>{$('sync').textContent='暫時連不上雲端，稍後會自動同步';},10000);
   let db=null,user=null,uid=null;try{db=await window.claude.use('db');user=await window.claude.use('user');uid=db&&user?await user.id():null}catch(e){}
   if(!uid){clearTimeout(timer);S.loading=false;loadLocal();$('sync').textContent='未登入：資料只存在這個瀏覽器';render();return}

@@ -1,0 +1,13 @@
+{
+  "name": "payrecord",
+  "version": "1.0.0",
+  "private": true,
+  "description": "記帳本：記帳與月度分析，資料存在 SQLite",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
